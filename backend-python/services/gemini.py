@@ -37,6 +37,31 @@ def _get_endpoint() -> str:
     )
 
 
+# text-embedding-004's default output is 768-dim — confirmed empirically
+# against the live API (not just docs) and matches EMBEDDING_DIM in
+# models/db/document_chunk.py. If this ever changes, that constant and the
+# pgvector column's dimension both need a coordinated migration.
+def _get_embedding_model() -> str:
+    return os.environ.get("GEMINI_EMBEDDING_MODEL", "text-embedding-004")
+
+
+def _get_embedding_endpoint() -> str:
+    project = os.environ["GOOGLE_CLOUD_PROJECT_ID"]
+    location = os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1")
+    return (
+        f"https://{location}-aiplatform.googleapis.com/{_API_VERSION}"
+        f"/projects/{project}/locations/{location}"
+        f"/publishers/google/models/{_get_embedding_model()}:predict"
+    )
+
+
+# Vertex AI's embedding :predict endpoint accepts multiple `instances` in
+# one call (confirmed empirically), which is what makes batching useful —
+# kept well under the model's actual per-request instance cap so this
+# doesn't need to track that limit exactly.
+EMBEDDING_BATCH_LIMIT = 100
+
+
 def _refresh_creds_sync() -> str:
     global _creds
     if _creds is None:
@@ -75,6 +100,30 @@ async def _call_gemini(prompt: str) -> str:
         return data["candidates"][0]["content"]["parts"][0]["text"]
     except (KeyError, IndexError) as exc:
         raise RuntimeError(f"Unexpected Gemini response structure: {data}") from exc
+
+
+async def _call_embedding_batch(texts: list[str], task_type: str) -> list[list[float]]:
+    """One Vertex AI :predict call embedding multiple texts at once.
+    Order of returned vectors matches the order of `texts`."""
+    if not texts:
+        return []
+    if len(texts) > EMBEDDING_BATCH_LIMIT:
+        raise ValueError(f"Batch of {len(texts)} exceeds EMBEDDING_BATCH_LIMIT ({EMBEDDING_BATCH_LIMIT})")
+
+    token = await _get_access_token()
+    payload = {"instances": [{"content": t, "task_type": task_type} for t in texts]}
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        response = await client.post(
+            _get_embedding_endpoint(),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json=payload,
+        )
+    response.raise_for_status()
+    data = response.json()
+    try:
+        return [pred["embeddings"]["values"] for pred in data["predictions"]]
+    except (KeyError, IndexError) as exc:
+        raise RuntimeError(f"Unexpected embedding response structure: {data}") from exc
 
 
 def _extract_json(text: str) -> Any:
@@ -116,6 +165,31 @@ def _extract_json(text: str) -> Any:
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
+async def generate_embedding(text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> list[float]:
+    """Embed a single piece of text.
+
+    task_type matters for retrieval quality: Gemini's text-embedding models
+    are trained on asymmetric query/document pairs — chunks being indexed
+    should use "RETRIEVAL_DOCUMENT" (the default here), while a search
+    query at retrieval time should pass "RETRIEVAL_QUERY" instead. Using
+    the wrong one doesn't error, it just quietly retrieves worse.
+    """
+    embeddings = await _call_embedding_batch([text], task_type)
+    return embeddings[0]
+
+
+async def generate_embeddings_batch(texts: list[str], task_type: str = "RETRIEVAL_DOCUMENT") -> list[list[float]]:
+    """Embed many texts in as few Vertex AI calls as possible — chunked to
+    EMBEDDING_BATCH_LIMIT per request rather than one call per text, which
+    is what actually saves round-trips during ingestion of a large
+    document. Order of returned vectors matches `texts`."""
+    results: list[list[float]] = []
+    for i in range(0, len(texts), EMBEDDING_BATCH_LIMIT):
+        batch = texts[i : i + EMBEDDING_BATCH_LIMIT]
+        results.extend(await _call_embedding_batch(batch, task_type))
+    return results
+
 
 async def get_suggestions(columns: list[ColumnInfo], summary: dict[str, Any]) -> list[str]:
     col_desc = ", ".join(f"{c.name} ({c.type})" for c in columns)
