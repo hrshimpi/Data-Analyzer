@@ -1,4 +1,5 @@
 from __future__ import annotations
+import asyncio
 import logging
 import uuid
 from typing import Optional
@@ -8,11 +9,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_session_factory
 from models.db import Document, DocumentChunk, DocumentStatus, DocumentType
-from services import chunking_service
+from services import chunking_service, gemini
 
 logger = logging.getLogger(__name__)
 
 _EXTENSION_TO_TYPE = {".pdf": DocumentType.PDF, ".txt": DocumentType.TXT, ".md": DocumentType.MD}
+
+# "Basic" retry-with-backoff around embedding calls, per the ingestion spec
+# — Gemini rate limits are real, and a single transient 429 shouldn't fail
+# an entire document. Retry policy lives here (the call site), not inside
+# services/gemini.py, matching how analysis_engine.py owns its own retry
+# loop around gemini.generate_charts rather than gemini.py doing it itself.
+_EMBEDDING_MAX_ATTEMPTS = 3
+_EMBEDDING_BACKOFF_BASE_SECONDS = 2.0  # 2s, 4s, then give up
 
 
 def doc_type_from_filename(filename: str) -> DocumentType:
@@ -92,10 +101,42 @@ async def count_chunks(db: AsyncSession, document_id: uuid.UUID) -> int:
     return result.scalar_one()
 
 
+async def _embed_batch_with_retry(batch: list[str]) -> list[list[float]]:
+    last_exc: Exception | None = None
+    for attempt in range(1, _EMBEDDING_MAX_ATTEMPTS + 1):
+        try:
+            return await gemini.generate_embeddings_batch(batch, task_type="RETRIEVAL_DOCUMENT")
+        except Exception as exc:
+            last_exc = exc
+            logger.warning("Embedding attempt %d/%d failed: %s", attempt, _EMBEDDING_MAX_ATTEMPTS, exc)
+            if attempt < _EMBEDDING_MAX_ATTEMPTS:
+                await asyncio.sleep(_EMBEDDING_BACKOFF_BASE_SECONDS * (2 ** (attempt - 1)))
+    raise RuntimeError(
+        f"Embedding generation failed after {_EMBEDDING_MAX_ATTEMPTS} attempts: {last_exc}"
+    ) from last_exc
+
+
+async def _embed_all_chunks(chunks: list[str]) -> list[list[float]]:
+    """Embeds in sub-batches of gemini.EMBEDDING_BATCH_LIMIT, each retried
+    independently — a transient failure partway through a large document
+    doesn't force re-embedding sub-batches that already succeeded."""
+    embeddings: list[list[float]] = []
+    for i in range(0, len(chunks), gemini.EMBEDDING_BATCH_LIMIT):
+        batch = chunks[i : i + gemini.EMBEDDING_BATCH_LIMIT]
+        embeddings.extend(await _embed_batch_with_retry(batch))
+    return embeddings
+
+
 async def run_ingestion(document_id: uuid.UUID, filename: str, content: bytes) -> None:
-    """Background task: extract text, chunk it, insert DocumentChunk rows
-    (embedding left NULL — a later step fills it in), then flip
-    Document.status to ready/failed.
+    """Background task: extract text, chunk it, embed every chunk, insert
+    DocumentChunk rows (with their embeddings), then flip Document.status
+    to ready/failed.
+
+    Embeddings are computed *before* any DocumentChunk rows are built, so
+    if embedding exhausts its retries, nothing has been staged for insert
+    yet — the except block below then rolls back and marks the document
+    failed with zero chunks, never a half-embedded document sitting around
+    looking like it succeeded.
 
     Runs in its own DB session rather than reusing the request's — the
     request's session is closed by the time a FastAPI BackgroundTasks
@@ -110,13 +151,15 @@ async def run_ingestion(document_id: uuid.UUID, filename: str, content: bytes) -
             if not chunks:
                 raise ValueError("Document produced no chunks (empty after text extraction).")
 
-            for index, chunk in enumerate(chunks):
+            embeddings = await _embed_all_chunks(chunks)
+
+            for index, (chunk, embedding) in enumerate(zip(chunks, embeddings)):
                 db.add(
                     DocumentChunk(
                         document_id=document_id,
                         chunk_index=index,
                         content=chunk,
-                        embedding=None,
+                        embedding=embedding,
                         token_count=chunking_service.count_tokens(chunk),
                     )
                 )
