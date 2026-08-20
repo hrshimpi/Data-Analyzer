@@ -202,11 +202,12 @@ def _generate_chart_data(dataset: Dataset, chart: dict) -> list[dict[str, Any]]:
 # Main orchestration
 # ---------------------------------------------------------------------------
 
-async def process_analysis(dataset: Dataset, prompt: str) -> AnalyzeResponse:
+async def process_analysis(dataset: Dataset, prompt: str, retrieved_context: str | None = None) -> AnalyzeResponse:
     ctx = _build_dataset_context(dataset)
 
-    # Step 1: text insights
-    insights = await gemini.analyze(ctx, prompt)
+    # Step 1: text insights — the only step that gets retrieved document
+    # context; chart generation below only ever needs the dataset itself.
+    insights = await gemini.analyze(ctx, prompt, retrieved_context)
 
     # Step 2: chart generation with retries
     charts: list[ChartConfig] = []

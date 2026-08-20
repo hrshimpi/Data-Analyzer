@@ -246,7 +246,7 @@ The frontend sends this same hardcoded token on every request (`VITE_DEV_AUTH_TO
 | `POST` | `/upload` | Upload a CSV/Excel file, get back `fileId` + column schema + statistics |
 | `POST` | `/suggestions` | Get initial AI-generated analysis suggestions for a dataset |
 | `POST` | `/contextual-suggestions` | Get follow-up question suggestions based on chat history |
-| `POST` | `/analyze` | Ask a question (optionally within an existing `threadId`); get back written insights + validated chart configs with data |
+| `POST` | `/analyze` | Ask a question (optionally within an existing `threadId`); get back written insights + validated chart configs with data. If the dataset has supporting documents, relevant excerpts are retrieved (pgvector similarity search) and woven into the written analysis, with a `sources` field naming what was used |
 | `GET` | `/threads` | List the authenticated user's chat threads, most recently updated first |
 | `GET` | `/threads/{id}/messages` | Get a thread's dataset schema + full message history |
 | `POST` | `/threads` | Create a new (empty) thread for a dataset |
