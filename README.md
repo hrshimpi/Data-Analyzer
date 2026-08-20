@@ -13,11 +13,13 @@ Built with **FastAPI (Python)** on the backend and **React + TypeScript + Materi
 1. **Upload** a CSV or Excel file (up to 10 MB). The backend parses it, infers column types, and computes per-column statistics (min/max/mean/median/std-dev for numeric columns, unique/null counts for string columns).
 2. **Get suggestions** — Gemini reviews the dataset's schema and statistics and proposes several relevant analysis questions to start from.
 3. **Ask a question** in natural language ("compare average revenue across regions", "show me the distribution of order sizes"). The backend:
-   - asks Gemini for a written analysis of the data in the context of your question,
-   - asks Gemini to propose 1–3 chart configurations that best visualize the answer,
+   - if you've uploaded supporting documents, retrieves the most relevant excerpts (pgvector similarity search over Gemini embeddings) and folds them into the prompt as background context,
+   - asks Gemini for a written analysis of the data — informed by that retrieved context when there is any — in the context of your question,
+   - asks Gemini to propose 1–3 chart configurations that best visualize the answer (charts only ever look at the dataset itself, never the documents),
    - validates every chart config against the actual dataset (rejecting hallucinated column names or type mismatches), retrying up to 3 times if needed,
-   - computes the real chart data server-side (sampling, binning, correlation matrices, box-plot quartiles, etc.) and returns it alongside the written insight.
-4. **Keep asking** — follow-up questions get contextual suggestions based on the conversation so far, and everything is organized into chat threads (multiple files/conversations, switchable from the sidebar). Threads and messages are persisted server-side in Postgres, tied to your authenticated account — not to a single browser.
+   - computes the real chart data server-side (sampling, binning, correlation matrices, box-plot quartiles, etc.) and returns it alongside the written insight and a list of the documents actually cited.
+4. **Ground answers in your own documents** — upload PDFs, text, or Markdown files as background context (a specific dataset's data dictionary, or general company knowledge). Each is chunked and embedded automatically; when you ask a question, Orion retrieves the most relevant excerpts and cites which document(s) informed its answer.
+5. **Keep asking** — follow-up questions get contextual suggestions based on the conversation so far, and everything is organized into chat threads (multiple files/conversations, switchable from the sidebar). Threads and messages are persisted server-side in Postgres, tied to your authenticated account — not to a single browser.
 
 ## Features
 
@@ -25,9 +27,10 @@ Built with **FastAPI (Python)** on the backend and **React + TypeScript + Materi
 - 🤖 AI-powered data analysis suggestions
 - 💬 Natural language Q&A about your data
 - 📈 Interactive charts (bar, line, scatter, pie, area, combo, histogram, boxplot, bubble, correlation)
+- 📄 **Retrieval-augmented answers** — upload supporting PDF/TXT/Markdown documents; relevant excerpts are automatically retrieved (pgvector similarity search) and cited in the written analysis, with a "Sources" chip showing exactly which document(s) were used
 - 📌 **Pinnable dashboard canvas** — pin any generated chart out of the chat onto a persistent, drag-and-resize grid (built on `react-grid-layout`), so you can assemble your own dashboard instead of scrolling back through the conversation
 - 🌓 Light/dark theme
-- ☁️ Server-side persistence — chat threads and messages are stored in Postgres against your account, so the same conversations show up on any device/browser you log into; pinned dashboards currently remain per-browser (`localStorage`)
+- ☁️ Server-side persistence — chat threads, messages, and documents are stored in Postgres/S3 against your account, so the same conversations and documents show up on any device/browser you log into; pinned dashboards currently remain per-browser (`localStorage`)
 
 ---
 
@@ -93,7 +96,8 @@ Agenetic Data Analyzer/
 └── frontend/                # React + MUI frontend
     └── src/
         ├── components/        # AppSidebar, AppShell, ChatScreen, FileUpload, PromptInput,
-        │                       # ChatHistory, ChartRenderer, DashboardCanvas, Suggestions, ...
+        │                       # ChatHistory, ChartRenderer, DashboardCanvas, Suggestions,
+        │                       # SupportingDocuments (RAG document upload + status), ...
         ├── pages/               # Landing, Home, Dashboard
         ├── context/              # AppContext + reducer (app state), ColorModeContext (theme)
         ├── api/                    # backend.ts — typed axios client
@@ -255,6 +259,7 @@ The frontend sends this same hardcoded token on every request (`VITE_DEV_AUTH_TO
 | `POST` | `/documents` | Upload a PDF/TXT/Markdown file for RAG ingestion (optionally scoped to a `datasetId`); chunking + embedding (Vertex AI `text-embedding-004`) runs as a background task |
 | `GET` | `/documents` | List the user's uploaded documents with status and chunk count |
 | `GET` | `/documents/{id}/status` | Poll a document's ingestion status (`pending` → `ready`/`failed`) |
+| `DELETE` | `/documents/{id}` | Delete a document — removes its S3 object and cascades to delete its chunks |
 | `GET` | `/health` | Health check |
 
 Interactive Swagger docs are available at `http://localhost:3001/docs` while the backend is running.

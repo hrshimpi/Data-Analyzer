@@ -1,5 +1,15 @@
 import axios, { AxiosError, AxiosResponse } from 'axios'
-import type { ChatMessage, ColumnInfo, DatasetSchema, SuggestionsResponse, SummaryStats, AnalyzeResponse, ThreadDetail, ThreadSummary } from '../types'
+import type {
+  ChatMessage,
+  ColumnInfo,
+  DatasetSchema,
+  DocumentSummary,
+  SuggestionsResponse,
+  SummaryStats,
+  AnalyzeResponse,
+  ThreadDetail,
+  ThreadSummary,
+} from '../types'
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001'
 
@@ -156,6 +166,7 @@ interface RawMessage {
     chartStatus?: ChatMessage['chartStatus']
     chartMessage?: string
     retryAttempts?: number
+    sources?: ChatMessage['sources']
   } | null
   createdAt: string
 }
@@ -180,6 +191,7 @@ function mapMessage(raw: RawMessage): ChatMessage {
     chartStatus: raw.chartConfigs?.chartStatus,
     chartMessage: raw.chartConfigs?.chartMessage,
     retryAttempts: raw.chartConfigs?.retryAttempts,
+    sources: raw.chartConfigs?.sources,
   }
 }
 
@@ -219,5 +231,40 @@ export const renameThread = async (threadId: string, title: string): Promise<Thr
 
 export const deleteThread = async (threadId: string): Promise<void> => {
   await api.delete(`/threads/${threadId}`)
+}
+
+// ---------------------------------------------------------------------------
+// Supporting documents (RAG)
+// ---------------------------------------------------------------------------
+
+export const uploadDocument = async (file: File, datasetId?: string | null): Promise<DocumentSummary> => {
+  const formData = new FormData()
+  formData.append('file', file)
+  if (datasetId) {
+    formData.append('dataset_id', datasetId)
+  }
+
+  const response = await api.post<DocumentSummary>('/documents', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+  return response.data
+}
+
+export const listDocuments = async (): Promise<DocumentSummary[]> => {
+  const response = await api.get<{ documents: DocumentSummary[] }>('/documents')
+  return response.data.documents
+}
+
+export const getDocumentStatus = async (
+  documentId: string
+): Promise<Pick<DocumentSummary, 'id' | 'status' | 'chunkCount'>> => {
+  const response = await api.get<Pick<DocumentSummary, 'id' | 'status' | 'chunkCount'>>(
+    `/documents/${documentId}/status`
+  )
+  return response.data
+}
+
+export const deleteDocument = async (documentId: string): Promise<void> => {
+  await api.delete(`/documents/${documentId}`)
 }
 

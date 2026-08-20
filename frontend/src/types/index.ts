@@ -38,6 +38,11 @@ export interface ChartConfig {
   data?: Record<string, any>[]
 }
 
+export interface SourceCitation {
+  filename: string
+  snippet: string
+}
+
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
@@ -46,7 +51,24 @@ export interface ChatMessage {
   chartStatus?: 'success' | 'partial' | 'failed' | 'not_feasible'
   chartMessage?: string
   retryAttempts?: number
+  sources?: SourceCitation[]
   timestamp: number
+}
+
+/** A supporting document (PDF/txt/md) uploaded for RAG. `status` reflects
+ * `services/document_service.py`'s pipeline — chunking + embedding happen
+ * together in one background step, so it goes straight from "pending" to
+ * "ready"/"failed" with no separate "processing" state actually emitted
+ * yet (the enum allows for it; nothing sets it today). "pending" is
+ * treated as "still working" in the UI either way. */
+export interface DocumentSummary {
+  id: string
+  filename: string
+  docType: 'pdf' | 'txt' | 'md'
+  status: 'pending' | 'processing' | 'ready' | 'failed'
+  datasetId: string | null
+  uploadedAt: string
+  chunkCount: number
 }
 
 export interface DashboardLayout {
@@ -110,4 +132,5 @@ export interface AnalyzeResponse {
   retryAttempts?: number
   threadId: string
   title: string
+  sources: SourceCitation[]
 }

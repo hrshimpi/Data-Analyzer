@@ -56,6 +56,7 @@ export default function PromptInput() {
         chartStatus: response.chartStatus,
         chartMessage: response.chartMessage,
         retryAttempts: response.retryAttempts,
+        sources: response.sources && response.sources.length > 0 ? response.sources : undefined,
         timestamp: Date.now(),
       }
       dispatch({ type: 'ADD_MESSAGE', payload: assistantMessage } as AppAction)

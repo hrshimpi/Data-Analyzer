@@ -1,6 +1,7 @@
-import { Alert, Avatar, Box, Paper, Snackbar, Stack, Typography } from '@mui/material'
+import { Alert, Avatar, Box, Chip, Collapse, Paper, Snackbar, Stack, Typography } from '@mui/material'
 import { useState } from 'react'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
+import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined'
 import { useAppState } from '../context/AppContext'
 import ChartRenderer from './ChartRenderer'
 import type { AppAction } from '../context/reducer'
@@ -58,6 +59,41 @@ function MessageContentLines({ content }: { content: string }) {
         )
       })}
     </>
+  )
+}
+
+function SourcesFooter({ sources }: { sources: NonNullable<ChatMessage['sources']> }) {
+  const [expanded, setExpanded] = useState(false)
+  // Multiple retrieved chunks can share the same filename; the chip row
+  // should name each document once, but the expanded detail below shows
+  // every retrieved snippet (a document can contribute more than one).
+  const uniqueFilenames = Array.from(new Set(sources.map((s) => s.filename)))
+
+  return (
+    <Box sx={{ mt: 1.5 }}>
+      <Chip
+        icon={<DescriptionOutlinedIcon fontSize="small" />}
+        label={`Sources: ${uniqueFilenames.join(', ')}`}
+        size="small"
+        variant="outlined"
+        onClick={() => setExpanded((e) => !e)}
+        sx={{ maxWidth: '100%', '& .MuiChip-label': { overflow: 'hidden', textOverflow: 'ellipsis' } }}
+      />
+      <Collapse in={expanded}>
+        <Stack spacing={1} sx={{ mt: 1 }}>
+          {sources.map((source, idx) => (
+            <Paper key={idx} variant="outlined" sx={{ p: 1.25, borderRadius: 2, bgcolor: 'action.hover' }}>
+              <Typography variant="caption" fontWeight={700} component="div">
+                {source.filename}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.25 }}>
+                {source.snippet}
+              </Typography>
+            </Paper>
+          ))}
+        </Stack>
+      </Collapse>
+    </Box>
   )
 }
 
@@ -134,6 +170,8 @@ function MessageRow({ message, precedingPrompt }: { message: ChatMessage; preced
             {message.chartMessage || 'Chart generation encountered an issue.'}
           </Alert>
         )}
+
+        {message.sources && message.sources.length > 0 && <SourcesFooter sources={message.sources} />}
       </Box>
 
       <Snackbar

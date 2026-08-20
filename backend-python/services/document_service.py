@@ -101,6 +101,16 @@ async def count_chunks(db: AsyncSession, document_id: uuid.UUID) -> int:
     return result.scalar_one()
 
 
+async def delete_document(db: AsyncSession, document: Document) -> None:
+    """Deletes the Document row; DocumentChunk rows cascade via both the
+    ORM relationship (cascade="all, delete-orphan" on Document.chunks) and
+    the DB-level ON DELETE CASCADE FK — belt and suspenders, but either
+    alone would be sufficient. Caller is responsible for committing and
+    for removing the S3 object (kept separate so a storage failure can
+    abort before anything is removed from Postgres — see handlers/documents.py)."""
+    await db.delete(document)
+
+
 async def _embed_batch_with_retry(batch: list[str]) -> list[list[float]]:
     last_exc: Exception | None = None
     for attempt in range(1, _EMBEDDING_MAX_ATTEMPTS + 1):
