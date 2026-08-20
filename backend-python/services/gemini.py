@@ -239,16 +239,28 @@ Return ONLY a JSON array of strings:
     raise ValueError("Contextual suggestions response is not a list")
 
 
-async def analyze(dataset_context: str, prompt: str) -> str:
-    """Step 1 – pure text insights."""
+async def analyze(dataset_context: str, prompt: str, retrieved_context: str | None = None) -> str:
+    """Step 1 – pure text insights.
+
+    retrieved_context is an optional pre-formatted block of relevant
+    excerpts from the user's supporting documents (see
+    services/retrieval_service.py) — deliberately not passed to
+    generate_charts below, since chart generation only ever needs the
+    dataset itself, not background reading about it.
+    """
+    context_section = (
+        f"\n\nRelevant background from your documents:\n{retrieved_context}\n"
+        if retrieved_context
+        else ""
+    )
     full_prompt = f"""You are an expert data analyst. Analyze the following dataset and answer the user's question with clear, actionable insights.
 
 Dataset information:
 {dataset_context}
-
+{context_section}
 User question: {prompt}
 
-Provide a comprehensive analysis with specific observations, patterns, and recommendations. Be concise but thorough."""
+Provide a comprehensive analysis with specific observations, patterns, and recommendations. If relevant background from documents was provided above, incorporate it into your analysis and explain how it relates to the data — don't just repeat the raw numbers. Be concise but thorough."""
     return await _call_gemini(full_prompt)
 
 

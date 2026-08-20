@@ -75,6 +75,11 @@ class ChartConfig(BaseModel):
     data: list[dict[str, Any]] = []
 
 
+class SourceCitation(BaseModel):
+    filename: str
+    snippet: str
+
+
 class AnalyzeResponse(BaseModel):
     insights: str
     charts: list[ChartConfig]
@@ -90,6 +95,10 @@ class AnalyzeResponse(BaseModel):
     # without a second round trip or re-deriving the same logic locally.
     thread_id: str = Field("", alias="threadId")
     title: str = ""
+    # Supporting-document chunks actually retrieved and injected into this
+    # answer's prompt (services/retrieval_service.py) — empty whenever the
+    # dataset has no documents, matching pre-RAG behavior exactly.
+    sources: list[SourceCitation] = []
 
     model_config = {"populate_by_name": True}
 
