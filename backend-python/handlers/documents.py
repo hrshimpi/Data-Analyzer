@@ -116,6 +116,34 @@ async def list_documents(
         return error(str(exc), "INTERNAL_ERROR", req_id, 500)
 
 
+@router.delete("/documents/{document_id}")
+async def delete_document(
+    document_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> JSONResponse:
+    req_id = getattr(request.state, "request_id", None)
+    try:
+        document = await document_service.get_document(db, document_id, current_user.id)
+        if document is None:
+            return error("Document not found.", "NOT_FOUND", req_id, 404)
+
+        # S3 first, DB second: if the storage delete fails, nothing is
+        # removed from Postgres either, so the document is either fully
+        # gone or the delete visibly failed and can be retried — never a
+        # DB row silently left pointing at an already-deleted S3 object.
+        await storage_service.delete_file(document.s3_key)
+
+        await document_service.delete_document(db, document)
+        await db.commit()
+
+        return success({"deleted": True})
+    except Exception as exc:
+        logger.exception("Deleting document failed")
+        return error(str(exc), "INTERNAL_ERROR", req_id, 500)
+
+
 @router.get("/documents/{document_id}/status")
 async def get_document_status(
     document_id: str,

@@ -2,14 +2,16 @@ import { useState } from 'react'
 import { Badge, Box, Container, Stack, Tab, Tabs, Typography } from '@mui/material'
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined'
 import DashboardCustomizeOutlinedIcon from '@mui/icons-material/DashboardCustomizeOutlined'
+import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined'
 import { useAppState } from '../context/AppContext'
 import ChatHistory from './ChatHistory'
 import ContextualSuggestions from './ContextualSuggestions'
 import Suggestions from './Suggestions'
 import PromptInput from './PromptInput'
 import DashboardCanvas from './DashboardCanvas'
+import SupportingDocuments from './SupportingDocuments'
 
-type View = 'chat' | 'dashboard'
+type View = 'chat' | 'dashboard' | 'documents'
 
 export default function ChatScreen() {
   const { state } = useAppState()
@@ -40,10 +42,19 @@ export default function ChatScreen() {
               </Badge>
             }
           />
+          <Tab
+            value="documents"
+            label="Documents"
+            icon={<DescriptionOutlinedIcon fontSize="small" />}
+            iconPosition="start"
+            sx={{ minHeight: 44 }}
+          />
         </Tabs>
       </Box>
 
-      {view === 'chat' ? (
+      {view === 'documents' ? (
+        <SupportingDocuments />
+      ) : view === 'chat' ? (
         <>
           <Box sx={{ flex: 1, overflowY: 'auto', px: { xs: 2, md: 4 }, py: 3 }}>
             <Container maxWidth="md" disableGutters sx={{ display: 'flex', flexDirection: 'column', gap: 3, minHeight: '100%' }}>
