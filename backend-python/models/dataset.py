@@ -1,5 +1,6 @@
 from __future__ import annotations
 import io
+import itertools
 import math
 import csv
 from typing import Any, Optional
@@ -66,6 +67,34 @@ def _parse_excel(file_name: str, content: bytes) -> Dataset:
     df = df.fillna("")
     rows = df.to_dict(orient="records")
     return _build_dataset(file_name, rows)
+
+
+def sample_rows(file_name: str, content: bytes, n: int) -> list[dict[str, Any]]:
+    """Just the first n data rows, real values, no column-type inference
+    and no statistics computed — a lighter path than parse_file for
+    callers (e.g. the get_sample_rows agent tool) that want a quick peek
+    at actual data rather than the fully parsed+summarized Dataset."""
+    lower = file_name.lower()
+    if lower.endswith(".csv"):
+        return _sample_csv_rows(content, n)
+    elif lower.endswith(".xlsx") or lower.endswith(".xls"):
+        return _sample_excel_rows(content, n)
+    else:
+        raise ValueError(f"Unsupported file type: {file_name}")
+
+
+def _sample_csv_rows(content: bytes, n: int) -> list[dict[str, Any]]:
+    text = content.decode("utf-8-sig", errors="replace")
+    reader = csv.DictReader(io.StringIO(text))
+    return [dict(row) for row in itertools.islice(reader, n)]
+
+
+def _sample_excel_rows(content: bytes, n: int) -> list[dict[str, Any]]:
+    # nrows caps how many rows pandas actually reads off disk/memory for
+    # this call — not just a slice applied after loading the whole sheet.
+    df = pd.read_excel(io.BytesIO(content), dtype=str, nrows=n)
+    df = df.fillna("")
+    return df.to_dict(orient="records")
 
 
 def _build_dataset(file_name: str, rows: list[dict[str, Any]]) -> Dataset:
